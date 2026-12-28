@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soap Bubbles</title>
+<style>
+  /* ============================================================
+     SOAP BUBBLES: a background of bubbles floating up from the bottom.
+     Click (or tap) a bubble and only that one bursts.
+     Two themes: light, and a softer, slightly darker light.
+     Everything is drawn in code: no images, no sound files.
+     ============================================================ */
+  :root {
+    --sky-top: #f4f9fd; --sky-bottom: #fdfbf4;          /* light theme */
+    --ui-bg: rgba(255,255,255,.75); --ui-ink: #2b3a47; --ui-line: rgba(43,58,71,.18);
+  }
+  html.dim {
+    --sky-top: #98a6b6; --sky-bottom: #afaba1;          /* darker, still soft (not night) */
+    --ui-bg: rgba(255,255,255,.45); --ui-ink: #16212b; --ui-line: rgba(22,33,43,.28);
+  }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { background: linear-gradient(180deg, var(--sky-top), var(--sky-bottom)); transition: background .6s; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+  .ui { position: fixed; top: 18px; right: 18px; z-index: 5; display: flex; gap: 10px; }
+  .ui button { width: 48px; height: 48px; border-radius: 50%; border: 1px solid var(--ui-line); background: var(--ui-bg);
+               color: var(--ui-ink); cursor: pointer; display: grid; place-items: center; backdrop-filter: blur(6px);
+               box-shadow: 0 4px 14px rgba(30,50,70,.12); transition: transform .15s, background .6s; }
+  .ui button:hover { transform: scale(1.06); }
+  .ui button:focus-visible { outline: 2px solid var(--ui-ink); outline-offset: 3px; }
+  .ui svg { width: 22px; height: 22px; }
+  #themeBtn .moon, html.dim #themeBtn .sun { display: none; }
+  html.dim #themeBtn .moon { display: block; }
+  #soundBtn[aria-pressed="false"] .on, #soundBtn[aria-pressed="true"] .off { display: none; }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Soap bubbles floating up. Click a bubble to burst it."></canvas>
+<div class="ui">
+  <button type="button" id="themeBtn" aria-label="Darker theme" aria-pressed="false">
+    <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4"/></svg>
+    <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+  </button>
+  <button type="button" id="soundBtn" aria-label="Pop sound" aria-pressed="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path class="on" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path class="off" d="m16 9 6 6M22 9l-6 6"/></svg>
+  </button>
+</div>
+
+<script>
+(function () {
+'use strict';
+const CFG = {
+  perArea: 1 / 28000,   // how many bubbles for the screen size (more = busier)
+  maxBubbles: 46,
+  minR: 12, maxR: 62,   // bubble sizes in px
+  rise: [28, 70],       // rising speed range, px per second (big bubbles rise slower)
+  wandEvery: [1600, 4200], // ms between little "wand" puffs: a cluster of bubbles from one spot
+};
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const canvas = document.getElementById('c'), g = canvas.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
+  canvas.width = W * DPR; canvas.height = H * DPR; g.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+addEventListener('resize', resize); resize();
+const target = () => Math.min(CFG.maxBubbles, Math.round(W * H * CFG.perArea)) * (reduce ? .5 : 1);
+
+/* ---------- theme ---------- */
+const themeBtn = document.getElementById('themeBtn');
+function setDim(on, remember) {
+  document.documentElement.classList.toggle('dim', on);
+  themeBtn.setAttribute('aria-pressed', String(on));
+  themeBtn.setAttribute('aria-label', on ? 'Light theme' : 'Darker theme');
+  if (remember) { try { localStorage.setItem('bubbles-theme', on ? 'dim' : 'light'); } catch (e) {} }
+}
+let savedTheme = null; try { savedTheme = localStorage.getItem('bubbles-theme'); } catch (e) {}
+setDim(savedTheme === 'dim', false);
+themeBtn.addEventListener('click', () => setDim(!document.documentElement.classList.contains('dim'), true));
+const dim = () => document.documentElement.classList.contains('dim');
+
+/* ---------- pop sound (made in code) ---------- */
+let soundOn = true; try { soundOn = localStorage.getItem('bubbles-sound') !== 'off'; } catch (e) {}
+const soundBtn = document.getElementById('soundBtn');
+soundBtn.setAttribute('aria-pressed', String(soundOn));
+soundBtn.addEventListener('click', () => { soundOn = !soundOn; soundBtn.setAttribute('aria-pressed', String(soundOn)); try { localStorage.setItem('bubbles-sound', soundOn ? 'on' : 'off'); } catch (e) {} });
+let ac = null, noise = null;
+function pop(size) {                                   // size 0..1: bigger bubbles pop a little lower
+  if (!soundOn) return;
+  if (!ac) {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    ac = new AC(); noise = ac.createBuffer(1, ac.sampleRate * .2, ac.sampleRate);
+    const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  if (ac.state === 'suspended') ac.resume();
+  const t = ac.currentTime;
+  const s = ac.createBufferSource(); s.buffer = noise;
+  const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2600 - size * 1400 + rnd(-200, 200); f.Q.value = 1.2;
+  const n = ac.createGain(); n.gain.setValueAtTime(.0001, t); n.gain.exponentialRampToValueAtTime(.35, t + .002); n.gain.exponentialRampToValueAtTime(.0001, t + .05);
+  s.connect(f).connect(n).connect(ac.destination); s.start(t, Math.random() * .1, .07);
+  const o = ac.createOscillator(); o.type = 'sine';
+  o.frequency.setValueAtTime(900 - size * 450 + rnd(-60, 60), t); o.frequency.exponentialRampToValueAtTime(260, t + .06);
+  const og = ac.createGain(); og.gain.setValueAtTime(.0001, t); og.gain.exponentialRampToValueAtTime(.18, t + .003); og.gain.exponentialRampToValueAtTime(.0001, t + .08);
+  o.connect(og).connect(ac.destination); o.start(t); o.stop(t + .1);
+}
+
+/* ---------- bubbles ----------
+   Each bubble has its own film colors (two or three hues swirling around
+   its rim), its own size, speed and side-to-side drift, and a soft wobble. */
+const bubbles = [], bits = [], rings = [];
+let wind = 0;
+function makeBubble(x, y, r) {
+  r = r || Math.pow(Math.random(), 1.6) * (CFG.maxR - CFG.minR) + CFG.minR;
+  const hue = rnd(0, 360);
+  return {
+    x: x ?? rnd(r, W - r), y: y ?? H + r + rnd(0, 120), r,
+    vy: -(rnd(CFG.rise[0], CFG.rise[1]) * (1.15 - r / CFG.maxR * .5)),
+    vx: rnd(-8, 8),
+    sway: rnd(.4, 1.1), phase: rnd(0, 6.28), swayAmp: rnd(8, 26),
+    hues: [hue, (hue + rnd(60, 140)) % 360, (hue + rnd(170, 250)) % 360],
+    spin: rnd(-.6, .6), turn: rnd(0, 6.28),
+    wob: rnd(1.6, 3.2), wobPh: rnd(0, 6.28),
+    life: rnd(9, 22),              // seconds until it pops by itself (if still on screen)
+    age: 0, born: 0,
+  };
+}
+function burst(b, sound) {
+  const i = bubbles.indexOf(b); if (i < 0) return;
+  bubbles.splice(i, 1);
+  rings.push({ x: b.x, y: b.y, r: b.r, life: 1, hue: b.hues[0] });
+  const n = Math.round(8 + b.r / 3);
+  for (let k = 0; k < n; k++) {                    // tiny soapy droplets fly out and fall
+    const a = rnd(0, 6.28), sp = rnd(60, 160) * (.6 + b.r / CFG.maxR);
+    bits.push({ x: b.x + Math.cos(a) * b.r * .9, y: b.y + Math.sin(a) * b.r * .9, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 30,
+                r: rnd(1, 2.6), life: rnd(.45, .8), hue: b.hues[k % 3] });
+  }
+  if (sound) pop(b.r / CFG.maxR);
+}
+function wandPuff() {                              // a little cluster from one spot, like blowing a wand
+  const x = rnd(W * .1, W * .9), n = Math.round(rnd(3, 7));
+  for (let k = 0; k < n && bubbles.length < target() + 8; k++) {
+    const b = makeBubble(x + rnd(-40, 40), H + rnd(10, 70), rnd(CFG.minR, CFG.maxR * .7));
+    b.vx = rnd(-30, 30); bubbles.push(b);
+  }
+}
+
+function drawBubble(b) {
+  const wob = Math.sin(b.age * b.wob + b.wobPh) * .035;     // soapy jiggle
+  const rx = b.r * (1 + wob), ry = b.r * (1 - wob);
+  const fadeIn = Math.min(1, b.age * 1.5);
+  g.save();
+  g.translate(b.x, b.y); g.scale(rx / b.r, ry / b.r);
+  g.globalAlpha = fadeIn;
+  const darker = dim();
+  // 1. the film: almost clear in the middle, tinted toward the rim
+  const body = g.createRadialGradient(-b.r * .2, -b.r * .25, b.r * .1, 0, 0, b.r);
+  body.addColorStop(0, `hsla(${b.hues[0]}, 90%, 90%, 0)`);
+  body.addColorStop(.62, `hsla(${b.hues[1]}, 85%, ${darker ? 80 : 84}%, .06)`);
+  body.addColorStop(.88, `hsla(${b.hues[0]}, 80%, ${darker ? 70 : 74}%, .18)`);
+  body.addColorStop(1, `hsla(${b.hues[2]}, 75%, ${darker ? 62 : 68}%, .38)`);
+  g.fillStyle = body; g.beginPath(); g.arc(0, 0, b.r, 0, 6.2832); g.fill();
+  // 2. swirling rainbow rim (thin-film colors slowly turning)
+  g.lineWidth = Math.max(1.2, b.r * .07);
+  let rim;
+  if (g.createConicGradient) {
+    rim = g.createConicGradient(b.turn, 0, 0);
+    const hs = b.hues, a = darker ? .62 : .55;
+    rim.addColorStop(0, `hsla(${hs[0]}, 90%, 62%, ${a})`); rim.addColorStop(.33, `hsla(${hs[1]}, 90%, 64%, ${a})`);
+    rim.addColorStop(.66, `hsla(${hs[2]}, 90%, 62%, ${a})`); rim.addColorStop(1, `hsla(${hs[0]}, 90%, 62%, ${a})`);
+  } else rim = `hsla(${b.hues[0]}, 80%, 62%, .5)`;
+  g.strokeStyle = rim; g.beginPath(); g.arc(0, 0, b.r - g.lineWidth / 2, 0, 6.2832); g.stroke();
+  // 3. a slight shade on the lower side
+  const shade = g.createLinearGradient(0, -b.r, 0, b.r);
+  shade.addColorStop(.55, 'rgba(40,60,90,0)'); shade.addColorStop(1, `rgba(40,60,90,${darker ? .16 : .1})`);
+  g.fillStyle = shade; g.beginPath(); g.arc(0, 0, b.r, 0, 6.2832); g.fill();
+  // 4. highlights: a bright window glint upper left, a soft one lower right
+  g.save(); g.rotate(-.6);
+  const hl = g.createRadialGradient(-b.r * .05, -b.r * .62, 0, -b.r * .05, -b.r * .62, b.r * .34);
+  hl.addColorStop(0, 'rgba(255,255,255,.95)'); hl.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = hl; g.beginPath(); g.ellipse(-b.r * .05, -b.r * .62, b.r * .34, b.r * .16, 0, 0, 6.2832); g.fill();
+  g.restore();
+  g.fillStyle = 'rgba(255,255,255,.35)'; g.beginPath(); g.ellipse(b.r * .5, b.r * .52, b.r * .14, b.r * .06, -.7, 0, 6.2832); g.fill();
+  g.restore();
+}
+
+/* ---------- input: click / tap bursts just the bubble under it ---------- */
+const mouse = { x: -999, y: -999, px: -999, py: -999 };
+function bubbleAt(x, y) {
+  for (let i = bubbles.length - 1; i >= 0; i--) {      // the front-most one only
+    const b = bubbles[i]; if ((x - b.x) ** 2 + (y - b.y) ** 2 <= (b.r * 1.04) ** 2) return b;
+  }
+  return null;
+}
+canvas.addEventListener('pointerdown', e => { const b = bubbleAt(e.clientX, e.clientY); if (b) burst(b, true); });
+canvas.addEventListener('pointermove', e => {
+  mouse.px = mouse.x; mouse.py = mouse.y; mouse.x = e.clientX; mouse.y = e.clientY;
+  canvas.style.cursor = bubbleAt(mouse.x, mouse.y) ? 'pointer' : 'default';
+});
+
+/* ---------- loop ---------- */
+let manual = false, last = performance.now(), nextPuff = last + 1200, clock = 0;
+function step(dt) {
+  clock += dt;
+  // keep about the right number of bubbles coming up from the bottom
+  if (bubbles.length < target() && Math.random() < dt * 2.2) bubbles.push(makeBubble());
+  if (clock * 1000 > nextPuff) { nextPuff = clock * 1000 + rnd(CFG.wandEvery[0], CFG.wandEvery[1]); if (!reduce) wandPuff(); }
+  // a gentle breeze from the cursor: bubbles near a moving mouse drift away from it
+  const mvx = mouse.x - mouse.px, mvy = mouse.y - mouse.py; mouse.px = mouse.x; mouse.py = mouse.y;
+  wind *= .98;
+  for (let i = bubbles.length - 1; i >= 0; i--) {
+    const b = bubbles[i];
+    b.age += dt;
+    const dx = b.x - mouse.x, dy = b.y - mouse.y, d2 = dx * dx + dy * dy, near = 140 + b.r;
+    if (d2 < near * near && (mvx || mvy)) { const f = (1 - Math.sqrt(d2) / near) * 2.2; b.vx += mvx * f * .6; b.y += mvy * f * .05; }
+    b.vx *= .985;
+    b.x += (b.vx + Math.sin(b.age * b.sway + b.phase) * b.swayAmp * .9) * dt;
+    b.y += b.vy * dt;
+    b.turn += b.spin * dt;
+    if (b.x < -b.r * 2 || b.x > W + b.r * 2 || b.y < -b.r * 2) { bubbles.splice(i, 1); continue; }
+    if (b.age > b.life && b.y < H * .85) burst(b, false);     // some pop on their own, quietly
+  }
+  for (let i = bits.length - 1; i >= 0; i--) { const p = bits[i]; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt; p.vx *= .97; p.life -= dt; if (p.life <= 0) bits.splice(i, 1); }
+  for (let i = rings.length - 1; i >= 0; i--) { rings[i].life -= dt * 4; if (rings[i].life <= 0) rings.splice(i, 1); }
+}
+function draw() {
+  g.clearRect(0, 0, W, H);
+  bubbles.forEach(drawBubble);
+  rings.forEach(r => {                                     // the film snapping open
+    const k = 1 - r.life;
+    g.strokeStyle = `hsla(${r.hue}, 80%, 65%, ${r.life * .55})`; g.lineWidth = 1.5;
+    g.setLineDash([r.r * .25, r.r * .18]);
+    g.beginPath(); g.arc(r.x, r.y, r.r * (1 + k * .45), 0, 6.2832); g.stroke();
+    g.setLineDash([]);
+  });
+  bits.forEach(p => { g.fillStyle = `hsla(${p.hue}, 85%, ${dim() ? 60 : 66}%, ${Math.min(1, p.life * 1.6)})`; g.beginPath(); g.arc(p.x, p.y, p.r, 0, 6.2832); g.fill(); });
+}
+function frame(now) {
+  if (!manual) { step(Math.min(.05, (now - last) / 1000)); draw(); }
+  last = now; requestAnimationFrame(frame);
+}
+// start with some bubbles already floating
+for (let i = 0; i < target(); i++) { const b = makeBubble(); b.y = rnd(H * .15, H + 60); b.age = rnd(1, 4); bubbles.push(b); }
+requestAnimationFrame(frame);
+
+// for testing / your own code
+window.bubbles = {
+  list: () => bubbles.map(b => ({ x: Math.round(b.x), y: Math.round(b.y), r: Math.round(b.r) })),
+  burstAt: (x, y) => { const b = bubbleAt(x, y); if (b) burst(b, true); return !!b; },
+  manual: on => { manual = on; }, step: ms => { const n = Math.ceil(ms / 16.7); for (let i = 0; i < n; i++) step(ms / n / 1000); draw(); },
+};
+})();
+</script>
+</body>
+</html>
