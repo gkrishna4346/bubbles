@@ -1,0 +1,680 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soap Bubbles</title>
+<style>
+  /* ============================================================
+     SOAP BUBBLES: a background of bubbles floating up from the bottom.
+     Click (or tap) a bubble and only that one bursts.
+     Two themes: light, and a softer, slightly darker light.
+     Everything is drawn in code: no images, no sound files.
+     ============================================================ */
+  :root {
+    --sky-top: #f4f9fd; --sky-bottom: #fdfbf4;          /* light theme */
+    --ui-bg: rgba(255,255,255,.75); --ui-ink: #2b3a47; --ui-line: rgba(43,58,71,.18);
+  }
+  html.dim {
+    --sky-top: #98a6b6; --sky-bottom: #afaba1;          /* darker, still soft (not night) */
+    --ui-bg: rgba(255,255,255,.45); --ui-ink: #16212b; --ui-line: rgba(22,33,43,.28);
+  }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { background: linear-gradient(180deg, var(--sky-top), var(--sky-bottom)); transition: background .6s; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+  .ui { position: fixed; top: 18px; right: 18px; z-index: 5; display: flex; gap: 10px; }
+  .ui button { width: 48px; height: 48px; border-radius: 50%; border: 1px solid var(--ui-line); background: var(--ui-bg);
+               color: var(--ui-ink); cursor: pointer; display: grid; place-items: center; backdrop-filter: blur(6px);
+               box-shadow: 0 4px 14px rgba(30,50,70,.12); transition: transform .15s, background .6s; }
+  .ui button:hover { transform: scale(1.06); }
+  .ui button:focus-visible { outline: 2px solid var(--ui-ink); outline-offset: 3px; }
+  .ui svg { width: 22px; height: 22px; }
+  #themeBtn .moon, html.dim #themeBtn .sun { display: none; }
+  html.dim #themeBtn .moon { display: block; }
+  #soundBtn[aria-pressed="false"] .on, #soundBtn[aria-pressed="true"] .off { display: none; }
+  #pauseBtn { display: none; }
+  html.in-game #pauseBtn { display: grid; }
+  #pauseBtn .play, #pauseBtn[aria-pressed="true"] .bars { display: none; }
+  #pauseBtn[aria-pressed="true"] .play { display: block; }
+
+  /* scoreboard */
+  .score { position: fixed; top: 18px; left: 18px; z-index: 5; display: flex; align-items: center; gap: 14px; padding: 8px 18px 8px 10px;
+           border-radius: 999px; border: 1px solid var(--ui-line); background: var(--ui-bg); color: var(--ui-ink);
+           backdrop-filter: blur(6px); box-shadow: 0 4px 14px rgba(30,50,70,.12); font: 600 15px/1 system-ui, sans-serif; transition: background .6s; }
+  .score svg { width: 30px; height: 30px; }
+  .score b { font-size: 26px; font-variant-numeric: tabular-nums; display: inline-block; min-width: 1.2em; }
+  .score b.bump { animation: bump .28s cubic-bezier(.3,1.8,.5,1); }
+  @keyframes bump { 40% { transform: scale(1.35); } }
+  .score small { font-weight: 500; font-size: 13px; opacity: .75; }
+
+  /* lives (hearts) */
+  .hearts { display: flex; gap: 3px; padding-left: 10px; border-left: 1px solid var(--ui-line); }
+  .hearts svg { width: 22px; height: 22px; transition: transform .3s, opacity .3s, filter .3s; }
+  .hearts svg.lost { opacity: .28; filter: grayscale(1); transform: scale(.8); }
+  .hearts.hurt svg { animation: hurt .5s; }
+  @keyframes hurt { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
+  .slowbar { position: absolute; left: 14px; right: 14px; bottom: -7px; height: 4px; border-radius: 4px; background: #69b8f0; transform-origin: left; display: none; }
+  .slowbar.on { display: block; }
+
+  /* level banner */
+  .banner { position: fixed; left: 50%; top: 38%; z-index: 6; transform: translate(-50%, -50%) scale(.4); opacity: 0; pointer-events: none;
+            font: 900 clamp(44px, 8vw, 84px)/1 system-ui, sans-serif; letter-spacing: -.01em; white-space: nowrap;
+            background: linear-gradient(135deg, #5ab8f0, #9b7cf2 50%, #f07cb4); -webkit-background-clip: text; background-clip: text; color: transparent;
+            filter: drop-shadow(0 4px 0 rgba(255,255,255,.9)) drop-shadow(0 10px 18px rgba(60,60,120,.25)); }
+  .banner.go { animation: banner 1.8s cubic-bezier(.3,1.5,.5,1) forwards; }
+  @keyframes banner { 0% { opacity: 0; transform: translate(-50%,-50%) scale(.4); } 18% { opacity: 1; transform: translate(-50%,-50%) scale(1.08); }
+                      30% { transform: translate(-50%,-50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%,-62%) scale(1); } }
+  .slowtint { position: fixed; inset: 0; z-index: 1; pointer-events: none; background: radial-gradient(ellipse at center, rgba(120,190,255,0) 40%, rgba(120,190,255,.28));
+              opacity: 0; transition: opacity .6s; }
+  .slowtint.on { opacity: 1; }
+
+  /* start card: special-bubble legend */
+  .legend { display: grid; gap: 10px; margin: 16px 0 4px; text-align: left; }
+  .legend div { display: flex; align-items: center; gap: 12px; font: 500 15px/1.3 system-ui, sans-serif; }
+  .sw { flex: none; width: 34px; height: 34px; border-radius: 50%; position: relative; box-shadow: inset 0 0 0 2px rgba(255,255,255,.4); }
+  .sw::after { content: ""; position: absolute; left: 24%; top: 16%; width: 30%; height: 18%; border-radius: 50%; background: rgba(255,255,255,.9); transform: rotate(-30deg); }
+  .sw.gold { background: radial-gradient(circle at 40% 35%, #fff6c8, #f4c542 60%, #d99a12); }
+  .sw.rainbow { background: conic-gradient(#ff6b6b, #ffd93d, #6bcb77, #4d96ff, #b06bff, #ff6b6b); }
+  .sw.slow { background: radial-gradient(circle at 40% 35%, #eaf7ff, #8fd0ff 60%, #4aa3e8); }
+  .sw.heart { background: none; box-shadow: none; display: grid; place-items: center; }
+  .sw.heart::after { display: none; }
+
+  /* lifeline note */
+  .lifenote { position: fixed; left: 50%; top: 92px; z-index: 7; width: min(440px, 88vw); transform: translate(-50%, -12px) scale(.95);
+              padding: 16px 20px 18px; border-radius: 20px; text-align: center; background: rgba(255,255,255,.95); color: #22303c;
+              box-shadow: 0 14px 40px rgba(180,30,60,.25), 0 0 0 3px #f0567a; opacity: 0; pointer-events: none;
+              transition: opacity .3s, transform .4s cubic-bezier(.3,1.6,.5,1); font: 500 15px/1.4 system-ui, sans-serif; }
+  .lifenote.show { opacity: 1; pointer-events: auto; transform: translate(-50%, 0) scale(1); }
+  .lifenote strong { display: block; font: 800 22px/1.2 system-ui, sans-serif; color: #d6455d; margin-bottom: 4px; }
+  .lifenote .row { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 12px; }
+  .lifenote .count { font: 800 18px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; color: #d6455d; min-width: 3.2em; }
+  .lifenote button { min-height: 44px; padding: 0 18px; border-radius: 999px; border: 2px solid #22303c; background: #fff; color: #22303c;
+                     font: 700 15px/1 system-ui, sans-serif; cursor: pointer; }
+  .lifenote button:hover { background: #22303c; color: #fff; }
+  .lifenote button:focus-visible { outline: 3px solid #f0567a; outline-offset: 3px; }
+
+  /* first-time tip */
+  .tip { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 5; padding: 10px 18px; border-radius: 999px;
+         background: var(--ui-bg); color: var(--ui-ink); border: 1px solid var(--ui-line); font: 500 15px/1.2 system-ui, sans-serif;
+         backdrop-filter: blur(6px); pointer-events: none; transition: opacity .8s; text-align: center; }
+  .tip.gone { opacity: 0; }
+
+  /* game over card */
+  .over { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; background: rgba(20,30,45,.28); backdrop-filter: blur(3px);
+          opacity: 0; pointer-events: none; transition: opacity .35s; }
+  .over.show { opacity: 1; pointer-events: auto; }
+  .card { width: min(360px, 86vw); padding: 30px 28px 26px; border-radius: 26px; text-align: center; color: #22303c;
+          background: rgba(255,255,255,.92); box-shadow: 0 20px 60px rgba(20,30,45,.3); transform: scale(.85); transition: transform .45s cubic-bezier(.3,1.6,.5,1); }
+  .over.show .card { transform: scale(1); }
+  .card.start h2 { color: transparent; background: linear-gradient(135deg, #3aa6e8, #8b6cf0 50%, #ec6aa8); -webkit-background-clip: text; background-clip: text; font-size: 46px; }
+  .card h2 { margin: 6px 0 4px; font: 800 40px/1.1 system-ui, sans-serif; letter-spacing: -.01em; color: #d6455d; }
+  .card p { margin: 6px 0; font: 500 17px/1.4 system-ui, sans-serif; }
+  .card .big { font-size: 56px; font-weight: 800; line-height: 1; color: #22303c; margin: 10px 0 2px; }
+  .card .best { font-size: 15px; opacity: .8; }
+  .card .new { display: inline-block; margin-top: 6px; padding: 5px 12px; border-radius: 999px; background: #ffe27a; color: #5a4300; font: 700 13px/1 system-ui, sans-serif; letter-spacing: .04em; }
+  .card button { margin-top: 18px; min-height: 52px; padding: 0 30px; border: 0; border-radius: 999px; cursor: pointer;
+                 background: linear-gradient(135deg, #5ab8f0, #9b7cf2 55%, #f07cb4); color: #fff; font: 700 18px/1 system-ui, sans-serif;
+                 box-shadow: 0 8px 22px rgba(120,100,240,.35); transition: transform .15s; }
+  .card button:hover { transform: translateY(-2px) scale(1.03); }
+  .card button:focus-visible { outline: 3px solid #22303c; outline-offset: 4px; }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Soap bubbles floating up. Click a bubble to burst it."></canvas>
+<div class="score" aria-live="polite">
+  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="rgba(120,190,240,.18)" stroke="#7fb8e6" stroke-width="2"/><path d="M9.5 12.5a7 7 0 0 1 6-5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><circle cx="25" cy="7" r="3.6" fill="rgba(240,150,200,.2)" stroke="#e79ac4" stroke-width="1.6"/></svg>
+  <span><b id="scoreNum">0</b> <small>popped</small></span>
+  <small id="bestNum">Best 0</small>
+  <span class="hearts" id="hearts" aria-label="3 lives left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.3 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.1 1.8-1.9 3.3-3.1 5.4-3.1 3.6 0 5.7 3.8 4.2 7.2C19.5 16.4 12 21 12 21z" fill="#f0567a" stroke="#fff" stroke-width="1.2"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.3 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.1 1.8-1.9 3.3-3.1 5.4-3.1 3.6 0 5.7 3.8 4.2 7.2C19.5 16.4 12 21 12 21z" fill="#f0567a" stroke="#fff" stroke-width="1.2"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.3 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.1 1.8-1.9 3.3-3.1 5.4-3.1 3.6 0 5.7 3.8 4.2 7.2C19.5 16.4 12 21 12 21z" fill="#f0567a" stroke="#fff" stroke-width="1.2"/></svg></span>
+  <div class="slowbar" id="slowbar"></div>
+</div>
+<div class="slowtint" id="slowtint" aria-hidden="true"></div>
+<div class="banner" id="banner" aria-live="polite"></div>
+<div class="over show" id="startCard" role="dialog" aria-modal="true" aria-labelledby="startTitle">
+  <div class="card start">
+    <h2 id="startTitle">Bubble Pop!</h2>
+    <p>Pop the bubbles before they float to the top.</p>
+    <div class="legend">
+      <div><span class="sw heart"><svg viewBox="0 0 24 24" aria-hidden="true" width="30" height="30"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.3 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.1 1.8-1.9 3.3-3.1 5.4-3.1 3.6 0 5.7 3.8 4.2 7.2C19.5 16.4 12 21 12 21z" fill="#f0567a" stroke="#fff" stroke-width="1.2"/></svg></span>You have 3 lives: a bubble at the top costs one.</div>
+      <div><span class="sw gold"></span>Golden bubble: +5 points!</div>
+      <div><span class="sw rainbow"></span>Rainbow bubble: pops the bubbles around it.</div>
+      <div><span class="sw slow"></span>Slow bubble: everything slows down for 5 seconds.</div>
+      <div><span class="sw heart"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.3 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.1 1.8-1.9 3.3-3.1 5.4-3.1 3.6 0 5.7 3.8 4.2 7.2C19.5 16.4 12 21 12 21z" fill="rgba(240,70,110,.75)" stroke="#d6455d" stroke-width="1.4"/><ellipse cx="8" cy="8.5" rx="2" ry="1" fill="#fff" transform="rotate(-35 8 8.5)"/></svg></span>Heart bubble: when a bubble is about to reach the top, it appears. Tap it to clear the danger (uses 1 life).</div>
+    </div>
+    <div><button type="button" id="play">Play</button></div>
+  </div>
+</div>
+<div class="tip" id="tip">Pop the bubbles before they reach the top!</div>
+<div class="over" id="over" role="dialog" aria-modal="true" aria-labelledby="overTitle">
+  <div class="card">
+    <h2 id="overTitle">Game Over!</h2>
+    <p>All three lives are gone.</p>
+    <div class="big" id="finalScore">0</div>
+    <p>bubbles popped</p>
+    <div class="best" id="finalBest">Best: 0</div>
+    <div class="new" id="newBest" hidden>New best score!</div>
+    <div><button type="button" id="again">Play again</button></div>
+  </div>
+</div>
+<div class="lifenote" id="lifenote" role="alertdialog" aria-labelledby="lifeTitle" aria-describedby="lifeText">
+  <strong id="lifeTitle">Watch out!</strong>
+  <span id="lifeText">A bubble is about to reach the top. Tap the <b>heart bubble</b> to clear it. It uses 1 life.</span>
+  <div class="row"><span class="count" id="lifeCount">60s</span><button type="button" id="lifeSkip">Keep playing</button></div>
+</div>
+<div class="over" id="pauseCard" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+  <div class="card">
+    <h2 id="pauseTitle" style="color:#3a8fd0">Paused</h2>
+    <p>The bubbles are waiting for you.</p>
+    <div><button type="button" id="resume">Resume</button></div>
+  </div>
+</div>
+<div class="ui">
+  <button type="button" id="pauseBtn" aria-label="Pause" aria-pressed="false">
+    <svg class="bars" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6.5" y="5" width="4" height="14" rx="1.4"/><rect x="13.5" y="5" width="4" height="14" rx="1.4"/></svg>
+    <svg class="play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>
+  </button>
+  <button type="button" id="themeBtn" aria-label="Darker theme" aria-pressed="false">
+    <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4"/></svg>
+    <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+  </button>
+  <button type="button" id="soundBtn" aria-label="Pop sound" aria-pressed="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path class="on" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path class="off" d="m16 9 6 6M22 9l-6 6"/></svg>
+  </button>
+</div>
+
+<script>
+(function () {
+'use strict';
+const CFG = {
+  perArea: 1 / 28000,   // how many bubbles for the screen size (more = busier)
+  maxBubbles: 46,
+  minR: 26, maxR: 64,   // bubble sizes in px (smallest kept big enough to tap easily)
+  rise: [28, 70],       // rising speed range, px per second (big bubbles rise slower)
+  wandEvery: [1600, 4200], // ms between little "wand" puffs: a cluster of bubbles from one spot
+  dangerZone: .14,      // top part of the screen (as a share of its height) where the lifeline is offered
+  lifelineSeconds: 60,  // how long the game waits on the lifeline before carrying on
+  lifelineCooldown: 8,  // seconds before the lifeline can be offered again
+};
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const canvas = document.getElementById('c'), g = canvas.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
+  canvas.width = W * DPR; canvas.height = H * DPR; g.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+addEventListener('resize', resize); resize();
+const target = () => Math.min(CFG.maxBubbles, Math.round(W * H * CFG.perArea)) * (reduce ? .5 : 1);
+
+/* ---------- theme ---------- */
+const themeBtn = document.getElementById('themeBtn');
+function setDim(on, remember) {
+  document.documentElement.classList.toggle('dim', on);
+  themeBtn.setAttribute('aria-pressed', String(on));
+  themeBtn.setAttribute('aria-label', on ? 'Light theme' : 'Darker theme');
+  if (remember) { try { localStorage.setItem('bubbles-theme', on ? 'dim' : 'light'); } catch (e) {} }
+}
+let savedTheme = null; try { savedTheme = localStorage.getItem('bubbles-theme'); } catch (e) {}
+setDim(savedTheme === 'dim', false);
+themeBtn.addEventListener('click', () => setDim(!document.documentElement.classList.contains('dim'), true));
+const dim = () => document.documentElement.classList.contains('dim');
+
+/* ---------- pop sound (made in code) ---------- */
+let soundOn = true; try { soundOn = localStorage.getItem('bubbles-sound') !== 'off'; } catch (e) {}
+const soundBtn = document.getElementById('soundBtn');
+soundBtn.setAttribute('aria-pressed', String(soundOn));
+soundBtn.addEventListener('click', () => { soundOn = !soundOn; soundBtn.setAttribute('aria-pressed', String(soundOn)); try { localStorage.setItem('bubbles-sound', soundOn ? 'on' : 'off'); } catch (e) {} });
+/* Gentle toy-xylophone sounds, all made in code.
+   Notes come from a happy pentatonic scale, so any order sounds nice. */
+let ac = null, bus = null;
+const SCALE = [0, 2, 4, 7, 9];                           // major pentatonic
+const noteHz = (step, base = 523.25) => base * Math.pow(2, (SCALE[((step % 5) + 5) % 5] + 12 * Math.floor(step / 5)) / 12);
+function audio() {
+  if (!soundOn) return null;
+  if (!ac) {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+    ac = new AC();
+    const comp = ac.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 4;
+    bus = ac.createGain(); bus.gain.value = .9;
+    const echo = ac.createDelay(); echo.delayTime.value = .16;                    // a soft echo makes it sparkle
+    const fb = ac.createGain(); fb.gain.value = .22; const wet = ac.createGain(); wet.gain.value = .25;
+    bus.connect(comp); bus.connect(echo); echo.connect(fb).connect(echo); echo.connect(wet).connect(comp);
+    comp.connect(ac.destination);
+  }
+  if (ac.state === 'suspended') ac.resume();
+  return ac;
+}
+function bell(hz, t, vol = .3, len = .45) {             // one mallet note: warm tone + glassy shimmer
+  [[1, 'sine', vol], [2, 'triangle', vol * .18], [3.98, 'sine', vol * .06]].forEach(([m, type, v]) => {
+    const o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.value = hz * m;
+    g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(v, t + .006); g.gain.exponentialRampToValueAtTime(.0001, t + len / (m > 1 ? 2 : 1));
+    o.connect(g).connect(bus); o.start(t); o.stop(t + len + .05);
+  });
+}
+function bloop(t, size) {                               // the soft "bloop" of the bubble itself
+  const o = ac.createOscillator(), g = ac.createGain(); o.type = 'sine';
+  const f0 = 260 - size * 120; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f0 * 2.6, t + .07);
+  g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.32, t + .008); g.gain.exponentialRampToValueAtTime(.0001, t + .12);
+  o.connect(g).connect(bus); o.start(t); o.stop(t + .15);
+}
+const SFX = {
+  pop(size, combo) {                                    // quick pops climb the scale, like a little tune
+    if (!audio()) return; const t = ac.currentTime + .005;
+    bloop(t, size);
+    bell(noteHz(Math.min(combo, 11) + Math.round((1 - size) * 2)), t + .02, .26);
+  },
+  milestone() { if (!audio()) return; const t = ac.currentTime; [0, 2, 4, 5, 7].forEach((n, i) => bell(noteHz(n + 5), t + i * .07, .18, .5)); },
+  gold() { if (!audio()) return; const t = ac.currentTime; [4, 7, 9, 12, 14].forEach((n, i) => bell(noteHz(n), t + i * .055, .2, .7)); },
+  chain(i) { if (!audio()) return; bell(noteHz(5 + (i % 10)), ac.currentTime + .005, .16, .35); },
+  slow(on) {                                            // a soft "whoosh" down (or back up)
+    if (!audio()) return; const t = ac.currentTime, o = ac.createOscillator(), g2 = ac.createGain(); o.type = 'sine';
+    o.frequency.setValueAtTime(on ? 880 : 220, t); o.frequency.exponentialRampToValueAtTime(on ? 220 : 880, t + .6);
+    g2.gain.setValueAtTime(.0001, t); g2.gain.exponentialRampToValueAtTime(.16, t + .05); g2.gain.exponentialRampToValueAtTime(.0001, t + .7);
+    o.connect(g2).connect(bus); o.start(t); o.stop(t + .75);
+  },
+  alert() { if (!audio()) return; const t = ac.currentTime; bell(659.3, t, .22, .5); bell(523.3, t + .22, .22, .6); },
+  saved() { if (!audio()) return; const t = ac.currentTime; bloop(t, .3); [0, 4, 7, 12].forEach((n, i) => bell(noteHz(n, 392), t + .05 + i * .08, .2, .7)); },
+  ouch() { if (!audio()) return; const t = ac.currentTime; bell(392, t, .2, .3); bell(311.1, t + .16, .2, .45); },
+  level() { if (!audio()) return; const t = ac.currentTime; [0, 2, 4, 5, 7, 10].forEach((n, i) => bell(noteHz(n), t + i * .08, .22, .6)); bell(noteHz(10), t + .6, .16, 1.2); },
+  start() { if (!audio()) return; const t = ac.currentTime; [0, 2, 3, 5].forEach((n, i) => bell(noteHz(n), t + i * .11, .24, .55)); },
+  over() {                                              // a playful "wah-wah-waaah"
+    if (!audio()) return; const t = ac.currentTime;
+    [[392, 0, .28], [349.2, .3, .28], [311.1, .6, .28], [293.7, .9, .9]].forEach(([hz, dt, len]) => {
+      const o = ac.createOscillator(), g = ac.createGain(), lfo = ac.createOscillator(), lg = ac.createGain();
+      o.type = 'triangle'; o.frequency.value = hz; lfo.frequency.value = 6; lg.gain.value = dt > .8 ? 9 : 0;
+      lfo.connect(lg).connect(o.frequency);
+      g.gain.setValueAtTime(.0001, t + dt); g.gain.exponentialRampToValueAtTime(.22, t + dt + .03); g.gain.exponentialRampToValueAtTime(.0001, t + dt + len);
+      o.connect(g).connect(bus); o.start(t + dt); lfo.start(t + dt); o.stop(t + dt + len + .05); lfo.stop(t + dt + len + .05);
+    });
+  },
+};
+
+/* ---------- bubbles ----------
+   Each bubble has its own film colors (two or three hues swirling around
+   its rim), its own size, speed and side-to-side drift, and a soft wobble. */
+const bubbles = [], bits = [], rings = [];
+let wind = 0;
+function makeBubble(x, y, r, kind) {
+  // during a game, now and then a special bubble: golden, rainbow or slow
+  if (!kind) {
+    const roll = Math.random(), boost = Math.min(.03, (level() - 1) * .004);
+    kind = state !== 'playing' ? 'normal' : roll < .035 + boost ? 'gold' : roll < .06 + boost * 2 ? 'rainbow' : roll < .085 + boost * 3 ? 'slow' : 'normal';
+  }
+  if (kind !== 'normal') r = rnd(32, 46);
+  r = r || Math.pow(Math.random(), 1.6) * (CFG.maxR - CFG.minR) + CFG.minR;
+  const hue = kind === 'gold' ? 45 : kind === 'slow' ? 205 : rnd(0, 360);
+  return { kind,
+    x: x ?? rnd(r, W - r), y: y ?? H + r + rnd(0, 120), r,
+    vy: -(rnd(CFG.rise[0], CFG.rise[1]) * (1.15 - r / CFG.maxR * .5)),
+    vx: rnd(-8, 8),
+    sway: rnd(.4, 1.1), phase: rnd(0, 6.28), swayAmp: rnd(8, 26),
+    hues: [hue, (hue + rnd(60, 140)) % 360, (hue + rnd(170, 250)) % 360],
+    spin: rnd(-.6, .6), turn: rnd(0, 6.28),
+    wob: rnd(1.6, 3.2), wobPh: rnd(0, 6.28),
+    life: rnd(9, 22),              // seconds until it pops by itself (if still on screen)
+    age: 0, born: 0,
+  };
+}
+/* ---------- game: score, combo, game over ---------- */
+const scoreNum = document.getElementById('scoreNum'), bestNum = document.getElementById('bestNum');
+let score = 0, best = 0, combo = 0, lastPop = 0, state = 'ready', loser = null, overAt = 0;
+let lives = 3, slowUntil = 0, timeScale = 1, shownLevel = 1, graceUntil = 0;
+// lifeline: a red heart bubble offered when a bubble nears the top
+const life = { until: 0, cool: 0, x: 0, y: 0, r: 52, danger: [], t: 0 };
+const lifenote = document.getElementById('lifenote'), lifeCount = document.getElementById('lifeCount');
+function startLifeline() {
+  state = 'lifeline'; life.until = clock + CFG.lifelineSeconds; life.t = 0;
+  life.x = W / 2; life.y = H * .58; life.r = Math.max(46, Math.min(64, Math.min(W, H) * .08));
+  life.danger = bubbles.filter(b => b.kind === 'normal' && b.y - b.r < H * CFG.dangerZone * 1.6);
+  bannerEl.classList.remove('go');                   // the warning takes the stage
+  lifenote.classList.add('show'); lifeCount.textContent = CFG.lifelineSeconds + 's';
+  SFX.alert(); setTimeout(() => document.getElementById('lifeSkip').focus(), 50);
+}
+function endLifeline() {
+  lifenote.classList.remove('show'); life.danger = [];
+  life.cool = clock + CFG.lifelineCooldown;
+  if (state === 'lifeline') state = 'playing';
+}
+function useLifeline() {                             // spend one life, clear the bubbles near the top
+  lives--; showHearts();
+  heartsEl.classList.remove('hurt'); void heartsEl.offsetWidth; heartsEl.classList.add('hurt');
+  bubbles.filter(b => b.kind === 'normal' && b.y - b.r < H * CFG.dangerZone * 1.6).forEach(b => burst(b, false));
+  for (let k = 0; k < 22; k++) { const a = rnd(0, 6.28), sp = rnd(120, 280);
+    bits.push({ x: life.x, y: life.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 40, r: rnd(1.8, 3.6), life: rnd(.7, 1.1), hue: rnd(340, 360) }); }
+  rings.push({ x: life.x, y: life.y, r: life.r, life: 1, hue: 350 });
+  floaters.push({ x: life.x, y: life.y - life.r, life: 1, hue: 350, text: 'Saved!', big: true });
+  SFX.saved();
+  endLifeline();
+}
+document.getElementById('lifeSkip').addEventListener('click', endLifeline);
+function drawHeartBubble() {                          // a glossy, softly pulsing red heart bubble
+  const p = 1 + Math.sin(life.t * 4) * .05, R = life.r * p;
+  g.save(); g.translate(life.x, life.y);
+  const heart = () => { g.beginPath(); g.moveTo(0, R * .9);
+    g.bezierCurveTo(-R * 1.25, R * .05, -R * 1.05, -R * 1.05, 0, -R * .42);
+    g.bezierCurveTo(R * 1.05, -R * 1.05, R * 1.25, R * .05, 0, R * .9); g.closePath(); };
+  g.shadowColor = 'rgba(220,40,80,.55)'; g.shadowBlur = 26;
+  const fill = g.createRadialGradient(-R * .3, -R * .4, R * .1, 0, 0, R * 1.2);
+  fill.addColorStop(0, 'rgba(255,190,205,.75)'); fill.addColorStop(.6, 'rgba(240,70,110,.7)'); fill.addColorStop(1, 'rgba(200,20,60,.85)');
+  heart(); g.fillStyle = fill; g.fill();
+  g.shadowBlur = 0; g.lineWidth = 3; g.strokeStyle = 'rgba(255,255,255,.75)'; heart(); g.stroke();
+  g.fillStyle = 'rgba(255,255,255,.85)'; g.beginPath(); g.ellipse(-R * .45, -R * .45, R * .2, R * .1, -.7, 0, 6.2832); g.fill();
+  g.fillStyle = '#fff'; g.font = `800 ${Math.round(R * .3)}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillText('-1', 0, R * .25);
+  g.restore();
+}
+const heartsEl = document.getElementById('hearts'), bannerEl = document.getElementById('banner');
+function showHearts() {
+  [...heartsEl.children].forEach((h, i) => h.classList.toggle('lost', i >= lives));
+  heartsEl.setAttribute('aria-label', lives + (lives === 1 ? ' life' : ' lives') + ' left');
+}
+function banner(text) { bannerEl.textContent = text; bannerEl.classList.remove('go'); void bannerEl.offsetWidth; bannerEl.classList.add('go'); }
+try { best = +localStorage.getItem('bubbles-best') || 0; } catch (e) {}
+bestNum.textContent = 'Best ' + best;
+const floaters = [];                                   // "+1" texts that float up from a pop
+function addScore(b, pts = 1, label) {
+  const before = level();
+  score += pts; scoreNum.textContent = score;
+  scoreNum.classList.remove('bump'); void scoreNum.offsetWidth; scoreNum.classList.add('bump');
+  floaters.push({ x: b.x, y: b.y - b.r * .3, life: 1, hue: b.kind === 'gold' ? 42 : b.hues[0], text: label || '+' + pts, big: pts > 1 || !!label });
+  if (level() > before) { shownLevel = level(); setTimeout(() => { banner('Level ' + level() + '!'); SFX.level(); }, 150); }
+}
+function burst(b, sound) {
+  const i = bubbles.indexOf(b); if (i < 0) return;
+  bubbles.splice(i, 1);
+  if (sound) {
+    const now = performance.now(); combo = now - lastPop < 900 ? combo + 1 : 0; lastPop = now;
+    if (b.kind === 'gold') { addScore(b, 5); SFX.gold(); }
+    else if (b.kind === 'slow') { addScore(b, 1, 'Slow-mo!'); startSlow(); }
+    else if (b.kind === 'rainbow') { addScore(b, 1, 'Rainbow!'); chain(b); }
+    else addScore(b);
+  }
+  rings.push({ x: b.x, y: b.y, r: b.r, life: 1, hue: b.hues[0] });
+  const n = Math.round(8 + b.r / 3);
+  for (let k = 0; k < n; k++) {                    // tiny soapy droplets fly out and fall
+    const a = rnd(0, 6.28), sp = rnd(60, 160) * (.6 + b.r / CFG.maxR);
+    bits.push({ x: b.x + Math.cos(a) * b.r * .9, y: b.y + Math.sin(a) * b.r * .9, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 30,
+                r: rnd(1, 2.6), life: rnd(.45, .8), hue: b.hues[k % 3] });
+  }
+  if (sound && b.kind !== 'gold') SFX.pop(b.r / CFG.maxR, combo);
+  if (b.kind === 'gold' || b.kind === 'rainbow') {     // extra sparkle for special bubbles
+    for (let k = 0; k < 14; k++) { const a = rnd(0, 6.28), sp = rnd(90, 220);
+      bits.push({ x: b.x, y: b.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 40, r: rnd(1.6, 3.2), life: rnd(.6, 1), hue: b.kind === 'gold' ? rnd(38, 52) : rnd(0, 360) }); }
+  }
+}
+// rainbow: the bubbles around it burst one after another, like a chain reaction
+function chain(src) {
+  const near = bubbles.filter(o => Math.hypot(o.x - src.x, o.y - src.y) < 210 + src.r).sort((p, q) => Math.hypot(p.x - src.x, p.y - src.y) - Math.hypot(q.x - src.x, q.y - src.y));
+  near.forEach((o, i) => setTimeout(() => { if (state === 'playing' && bubbles.includes(o)) { SFX.chain(i); burst(o, true); } }, 90 + i * 85));
+}
+// slow motion: everything drifts at 35% speed for 5 seconds
+function startSlow() {
+  slowUntil = clock + 5; SFX.slow(true);
+  document.getElementById('slowtint').classList.add('on'); document.getElementById('slowbar').classList.add('on');
+}
+function wandPuff() {                              // a little cluster from one spot, like blowing a wand
+  const x = rnd(W * .1, W * .9), n = Math.round(rnd(3, 7));
+  for (let k = 0; k < n && bubbles.length < target() + 8; k++) {
+    const b = makeBubble(x + rnd(-40, 40), H + rnd(10, 70), rnd(CFG.minR, CFG.maxR * .75));
+    b.vx = rnd(-30, 30); bubbles.push(b);
+  }
+}
+
+function drawSpecial(b) {                           // extras painted on top of a special bubble
+  if (b.kind === 'gold') {
+    g.save(); g.translate(b.x, b.y);
+    const glow = g.createRadialGradient(0, 0, b.r * .2, 0, 0, b.r);
+    glow.addColorStop(0, 'rgba(255,236,150,.10)'); glow.addColorStop(.75, 'rgba(250,200,60,.28)'); glow.addColorStop(1, 'rgba(225,160,20,.55)');
+    g.fillStyle = glow; g.beginPath(); g.arc(0, 0, b.r, 0, 6.2832); g.fill();
+    g.strokeStyle = 'rgba(214,150,10,.85)'; g.lineWidth = Math.max(2, b.r * .08); g.beginPath(); g.arc(0, 0, b.r - g.lineWidth / 2, 0, 6.2832); g.stroke();
+    for (let k = 0; k < 4; k++) {                          // twinkling sparkles around it
+      const a = b.age * .9 + k * 1.57, d = b.r * 1.18, tw = .5 + .5 * Math.sin(b.age * 5 + k * 2), s = 3 + tw * 4;
+      const x = Math.cos(a) * d, y = Math.sin(a) * d;
+      g.fillStyle = `rgba(255,214,70,${.4 + .6 * tw})`;
+      g.beginPath(); g.moveTo(x, y - s); g.lineTo(x + s * .3, y - s * .3); g.lineTo(x + s, y); g.lineTo(x + s * .3, y + s * .3); g.lineTo(x, y + s); g.lineTo(x - s * .3, y + s * .3); g.lineTo(x - s, y); g.lineTo(x - s * .3, y - s * .3); g.closePath(); g.fill();
+    }
+    g.restore();
+  } else if (b.kind === 'rainbow' && g.createConicGradient) {
+    g.save(); g.translate(b.x, b.y);
+    const cg = g.createConicGradient(b.age * 2.2, 0, 0);
+    ['#ff6b6b', '#ffd93d', '#6bcb77', '#4d96ff', '#b06bff', '#ff6b6b'].forEach((c, i) => cg.addColorStop(i / 5, c));
+    g.globalAlpha = .9; g.strokeStyle = cg; g.lineWidth = Math.max(3, b.r * .16);
+    g.beginPath(); g.arc(0, 0, b.r - g.lineWidth / 2, 0, 6.2832); g.stroke();
+    g.globalAlpha = .16; g.fillStyle = cg; g.beginPath(); g.arc(0, 0, b.r * .86, 0, 6.2832); g.fill();
+    g.restore();
+  } else if (b.kind === 'slow') {
+    g.save(); g.translate(b.x, b.y);
+    const ice = g.createRadialGradient(0, 0, b.r * .2, 0, 0, b.r);
+    ice.addColorStop(0, 'rgba(200,235,255,.15)'); ice.addColorStop(1, 'rgba(80,165,235,.5)');
+    g.fillStyle = ice; g.beginPath(); g.arc(0, 0, b.r, 0, 6.2832); g.fill();
+    g.strokeStyle = 'rgba(255,255,255,.95)'; g.lineWidth = 2.4; g.lineCap = 'round';   // a little clock
+    g.beginPath(); g.arc(0, 0, b.r * .42, 0, 6.2832); g.stroke();
+    g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -b.r * .28); g.moveTo(0, 0); g.lineTo(b.r * .2, b.r * .08); g.stroke();
+    g.restore();
+  }
+}
+function drawBubble(b) {
+  const wob = Math.sin(b.age * b.wob + b.wobPh) * .035;     // soapy jiggle
+  const rx = b.r * (1 + wob), ry = b.r * (1 - wob);
+  const fadeIn = Math.min(1, b.age * 1.5);
+  g.save();
+  g.translate(b.x, b.y); g.scale(rx / b.r, ry / b.r);
+  g.globalAlpha = fadeIn;
+  const darker = dim();
+  // 1. the film: almost clear in the middle, tinted toward the rim
+  const body = g.createRadialGradient(-b.r * .2, -b.r * .25, b.r * .1, 0, 0, b.r);
+  body.addColorStop(0, `hsla(${b.hues[0]}, 90%, 90%, 0)`);
+  body.addColorStop(.62, `hsla(${b.hues[1]}, 85%, ${darker ? 80 : 84}%, .06)`);
+  body.addColorStop(.88, `hsla(${b.hues[0]}, 80%, ${darker ? 70 : 74}%, .18)`);
+  body.addColorStop(1, `hsla(${b.hues[2]}, 75%, ${darker ? 62 : 68}%, .38)`);
+  g.fillStyle = body; g.beginPath(); g.arc(0, 0, b.r, 0, 6.2832); g.fill();
+  // 2. swirling rainbow rim (thin-film colors slowly turning)
+  g.lineWidth = Math.max(1.2, b.r * .07);
+  let rim;
+  if (g.createConicGradient) {
+    rim = g.createConicGradient(b.turn, 0, 0);
+    const hs = b.hues, a = darker ? .62 : .55;
+    rim.addColorStop(0, `hsla(${hs[0]}, 90%, 62%, ${a})`); rim.addColorStop(.33, `hsla(${hs[1]}, 90%, 64%, ${a})`);
+    rim.addColorStop(.66, `hsla(${hs[2]}, 90%, 62%, ${a})`); rim.addColorStop(1, `hsla(${hs[0]}, 90%, 62%, ${a})`);
+  } else rim = `hsla(${b.hues[0]}, 80%, 62%, .5)`;
+  g.strokeStyle = rim; g.beginPath(); g.arc(0, 0, b.r - g.lineWidth / 2, 0, 6.2832); g.stroke();
+  // 3. a slight shade on the lower side
+  const shade = g.createLinearGradient(0, -b.r, 0, b.r);
+  shade.addColorStop(.55, 'rgba(40,60,90,0)'); shade.addColorStop(1, `rgba(40,60,90,${darker ? .16 : .1})`);
+  g.fillStyle = shade; g.beginPath(); g.arc(0, 0, b.r, 0, 6.2832); g.fill();
+  // 4. highlights: a bright window glint upper left, a soft one lower right
+  g.save(); g.rotate(-.6);
+  const hl = g.createRadialGradient(-b.r * .05, -b.r * .62, 0, -b.r * .05, -b.r * .62, b.r * .34);
+  hl.addColorStop(0, 'rgba(255,255,255,.95)'); hl.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = hl; g.beginPath(); g.ellipse(-b.r * .05, -b.r * .62, b.r * .34, b.r * .16, 0, 0, 6.2832); g.fill();
+  g.restore();
+  g.fillStyle = 'rgba(255,255,255,.35)'; g.beginPath(); g.ellipse(b.r * .5, b.r * .52, b.r * .14, b.r * .06, -.7, 0, 6.2832); g.fill();
+  g.restore();
+}
+
+/* ---------- input: click / tap bursts just the bubble under it ---------- */
+const mouse = { x: -999, y: -999, px: -999, py: -999 };
+function bubbleAt(x, y) {
+  for (let i = bubbles.length - 1; i >= 0; i--) {      // the front-most one only
+    const b = bubbles[i], reach = b.r + 8; if ((x - b.x) ** 2 + (y - b.y) ** 2 <= reach * reach) return b;   // a little extra room, so small fingers hit
+  }
+  return null;
+}
+canvas.addEventListener('pointerdown', e => {
+  if (state === 'lifeline') {                          // only the heart bubble can be tapped now
+    if (Math.hypot(e.clientX - life.x, e.clientY - life.y) < life.r * 1.25) useLifeline();
+    return;
+  }
+  if (state === 'ready') { const b = bubbleAt(e.clientX, e.clientY); if (b) { burst(b, false); SFX.pop(b.r / CFG.maxR, 0); } return; }
+  if (state !== 'playing') return;
+  const b = bubbleAt(e.clientX, e.clientY); if (b) { burst(b, true); tipEl.classList.add('gone'); }
+});
+canvas.addEventListener('pointermove', e => {
+  mouse.px = mouse.x; mouse.py = mouse.y; mouse.x = e.clientX; mouse.y = e.clientY;
+  canvas.style.cursor = state === 'lifeline' ? (Math.hypot(mouse.x - life.x, mouse.y - life.y) < life.r * 1.25 ? 'pointer' : 'default')
+                      : state !== 'paused' && state !== 'over' && bubbleAt(mouse.x, mouse.y) ? 'pointer' : 'default';
+});
+
+/* ---------- loop ---------- */
+let manual = false, last = performance.now(), nextPuff = last + 1200, clock = 0;
+const tipEl = document.getElementById('tip'), overEl = document.getElementById('over');
+// it gets a little faster as the score grows (every 10 pops)
+const level = () => 1 + Math.floor(score / 10);
+const speedUp = () => 1 + (level() - 1) * .12;
+function loseLife(b) {
+  if (clock < graceUntil) { burst(b, false); return; }  // just lost a heart: a short, fair grace period
+  graceUntil = clock + 1.5;
+  lives--; showHearts();
+  heartsEl.classList.remove('hurt'); void heartsEl.offsetWidth; heartsEl.classList.add('hurt');
+  if (lives <= 0) { gameOver(b); return; }
+  SFX.ouch();
+  burst(b, false);                                      // it pops at the top (no points)
+  rings.push({ x: b.x, y: Math.max(b.r, b.y), r: b.r + 14, life: 1, hue: 350 });
+}
+function gameOver(b) {
+  document.documentElement.classList.remove('in-game');
+  state = 'over'; loser = b; overAt = clock; endSlow(true);
+  SFX.over();
+  const isBest = score > best;
+  if (isBest) { best = score; try { localStorage.setItem('bubbles-best', best); } catch (e) {} bestNum.textContent = 'Best ' + best; }
+  document.getElementById('finalScore').textContent = score;
+  document.getElementById('finalBest').textContent = 'Best: ' + best;
+  document.getElementById('newBest').hidden = !(isBest && score > 0);
+  setTimeout(() => { overEl.classList.add('show'); document.getElementById('again').focus(); }, 900);
+}
+function endSlow(quiet) {
+  if (!slowUntil) return; slowUntil = 0; timeScale = 1; if (!quiet) SFX.slow(false);
+  document.getElementById('slowtint').classList.remove('on'); document.getElementById('slowbar').classList.remove('on');
+}
+function restart() {
+  bubbles.length = 0; bits.length = 0; rings.length = 0; floaters.length = 0;
+  score = 0; combo = 0; loser = null; scoreNum.textContent = 0; lives = 3; graceUntil = 0; life.cool = 0; lifenote.classList.remove('show'); showHearts(); shownLevel = 1; endSlow(true);
+  overEl.classList.remove('show'); document.getElementById('startCard').classList.remove('show');
+  state = 'playing'; tipEl.classList.remove('gone'); pauseCard.classList.remove('show'); pauseBtn.setAttribute('aria-pressed', 'false');
+  document.documentElement.classList.add('in-game');
+  fillFromBottom(); SFX.start(); setTimeout(() => banner('Level 1!'), 250);
+}
+/* pause: everything freezes and nothing can be popped */
+const pauseBtn = document.getElementById('pauseBtn'), pauseCard = document.getElementById('pauseCard');
+function setPaused(on) {
+  if (on && state !== 'playing') return;
+  if (!on && state !== 'paused') return;
+  state = on ? 'paused' : 'playing';
+  pauseBtn.setAttribute('aria-pressed', String(on)); pauseBtn.setAttribute('aria-label', on ? 'Resume' : 'Pause');
+  pauseCard.classList.toggle('show', on);
+  if (on) document.getElementById('resume').focus();
+}
+pauseBtn.addEventListener('click', () => setPaused(state === 'playing'));
+document.getElementById('resume').addEventListener('click', () => setPaused(false));
+addEventListener('keydown', e => { if ((e.key === 'p' || e.key === 'P' || e.key === 'Escape') && (state === 'playing' || state === 'paused')) setPaused(state === 'playing'); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) setPaused(true); });   // away from the tab: pause
+addEventListener('blur', () => setPaused(true));
+document.getElementById('again').addEventListener('click', restart);
+document.getElementById('play').addEventListener('click', restart);
+function step(dt) {
+  if (state === 'paused') return;                       // frozen: no movement, no timers
+  if (state === 'lifeline') {                           // frozen, waiting on the heart bubble
+    clock += dt; life.t += dt;
+    const left = Math.max(0, Math.ceil(life.until - clock)); lifeCount.textContent = left + 's';
+    if (clock >= life.until) endLifeline();
+    for (let i = bits.length - 1; i >= 0; i--) { const p = bits[i]; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt; p.life -= dt; if (p.life <= 0) bits.splice(i, 1); }
+    for (let i = floaters.length - 1; i >= 0; i--) { floaters[i].y -= 46 * dt; floaters[i].life -= dt; if (floaters[i].life <= 0) floaters.splice(i, 1); }
+    return;
+  }
+  clock += dt;
+  if (state === 'over') {                               // frozen: only the burst bits finish falling
+    for (let i = bits.length - 1; i >= 0; i--) { const p = bits[i]; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt; p.life -= dt; if (p.life <= 0) bits.splice(i, 1); }
+    return;
+  }
+  if (slowUntil) {                                      // slow motion, with a shrinking timer bar
+    timeScale += (.35 - timeScale) * Math.min(1, dt * 6);
+    const left = Math.max(0, slowUntil - clock) / 5; document.getElementById('slowbar').style.transform = `scaleX(${left})`;
+    if (clock >= slowUntil) endSlow();
+  }
+  const pdt = dt;                                       // particles keep normal speed
+  dt *= timeScale;
+  // keep about the right number of bubbles coming up from the bottom
+  if (bubbles.length < target() * (1 + (level() - 1) * .08) && Math.random() < dt * 2.2 * speedUp()) bubbles.push(makeBubble());
+  if (clock * 1000 > nextPuff) { nextPuff = clock * 1000 + rnd(CFG.wandEvery[0], CFG.wandEvery[1]); if (!reduce) wandPuff(); }
+  // a gentle breeze from the cursor: bubbles near a moving mouse drift away from it
+  const mvx = mouse.x - mouse.px, mvy = mouse.y - mouse.py; mouse.px = mouse.x; mouse.py = mouse.y;
+  wind *= .98;
+  for (let i = bubbles.length - 1; i >= 0; i--) {
+    const b = bubbles[i];
+    b.age += dt;
+    const dx = b.x - mouse.x, dy = b.y - mouse.y, d2 = dx * dx + dy * dy, near = 140 + b.r;
+    if (d2 < near * near && (mvx || mvy)) { const f = (1 - Math.sqrt(d2) / near) * 2.2; b.vx += mvx * f * .6; b.y += mvy * f * .05; }
+    b.vx *= .985;
+    b.x += (b.vx + Math.sin(b.age * b.sway + b.phase) * b.swayAmp * .9) * dt;
+    b.y += b.vy * speedUp() * dt;
+    b.turn += b.spin * dt;
+    b.x = Math.max(b.r, Math.min(W - b.r, b.x));           // stay on screen sideways
+    // nearing the top: offer the lifeline (needs 2+ lives, and not too often)
+    if (state === 'playing' && b.kind === 'normal' && lives > 1 && clock > life.cool && clock > graceUntil && b.y - b.r < H * CFG.dangerZone) { startLifeline(); return; }
+    if (b.y - b.r <= 0) {                                    // touched the top wall
+      if (state !== 'playing') { bubbles.splice(i, 1); continue; }           // start screen: just float away
+      if (b.kind !== 'normal') { bubbles.splice(i, 1); continue; }           // special bubbles float away free
+      loseLife(b); if (state === 'over') return; continue;
+    }
+  }
+  for (let i = bits.length - 1; i >= 0; i--) { const p = bits[i]; p.x += p.vx * pdt; p.y += p.vy * pdt; p.vy += 260 * pdt; p.vx *= .97; p.life -= pdt; if (p.life <= 0) bits.splice(i, 1); }
+  for (let i = rings.length - 1; i >= 0; i--) { rings[i].life -= pdt * 4; if (rings[i].life <= 0) rings.splice(i, 1); }
+  for (let i = floaters.length - 1; i >= 0; i--) { floaters[i].y -= 46 * pdt; floaters[i].life -= pdt * (floaters[i].big ? .9 : 1.2); if (floaters[i].life <= 0) floaters.splice(i, 1); }
+}
+function draw() {
+  g.clearRect(0, 0, W, H);
+  bubbles.forEach(b => { drawBubble(b); if (b.kind && b.kind !== 'normal') drawSpecial(b); });
+  rings.forEach(r => {                                     // the film snapping open
+    const k = 1 - r.life;
+    g.strokeStyle = `hsla(${r.hue}, 80%, 65%, ${r.life * .55})`; g.lineWidth = 1.5;
+    g.setLineDash([r.r * .25, r.r * .18]);
+    g.beginPath(); g.arc(r.x, r.y, r.r * (1 + k * .45), 0, 6.2832); g.stroke();
+    g.setLineDash([]);
+  });
+  floaters.forEach(f => {                                  // "+1", "+5", "Slow-mo!"…
+    g.font = `800 ${f.big ? 28 : 22}px system-ui, sans-serif`; g.textAlign = 'center';
+    g.lineWidth = 4; g.strokeStyle = `rgba(255,255,255,${f.life * .9})`; g.strokeText(f.text, f.x, f.y);
+    g.fillStyle = `hsla(${f.hue}, 75%, 45%, ${f.life})`; g.fillText(f.text, f.x, f.y);
+  });
+  if (loser) {                                             // the bubble that reached the top flashes red
+    const k = .5 + .5 * Math.sin(clock * 12);
+    g.strokeStyle = `rgba(220,50,70,${.45 + .5 * k})`; g.lineWidth = 4;
+    g.beginPath(); g.arc(loser.x, loser.y, loser.r + 6 + k * 4, 0, 6.2832); g.stroke();
+  }
+  if (state === 'lifeline') {                              // red glow along the top, rings on the bubbles in danger
+    const band = g.createLinearGradient(0, 0, 0, H * CFG.dangerZone * 1.6);
+    band.addColorStop(0, 'rgba(240,60,90,.35)'); band.addColorStop(1, 'rgba(240,60,90,0)');
+    g.fillStyle = band; g.fillRect(0, 0, W, H * CFG.dangerZone * 1.6);
+    const k = .5 + .5 * Math.sin(life.t * 8);
+    g.strokeStyle = `rgba(220,50,70,${.5 + .5 * k})`; g.lineWidth = 3;
+    life.danger.forEach(b => { g.beginPath(); g.arc(b.x, b.y, b.r + 6 + k * 3, 0, 6.2832); g.stroke(); });
+    drawHeartBubble();
+  }
+  bits.forEach(p => { g.fillStyle = `hsla(${p.hue}, 85%, ${dim() ? 60 : 66}%, ${Math.min(1, p.life * 1.6)})`; g.beginPath(); g.arc(p.x, p.y, p.r, 0, 6.2832); g.fill(); });
+}
+function frame(now) {
+  if (!manual) { step(Math.min(.05, (now - last) / 1000)); draw(); }
+  last = now; requestAnimationFrame(frame);
+}
+// start with some bubbles already floating
+function fillFromBottom() {
+  for (let i = 0; i < Math.round(target() * .6); i++) { const b = makeBubble(null, null, null, 'normal'); b.y = H + b.r + rnd(0, H * .5); bubbles.push(b); }
+}
+fillFromBottom();
+requestAnimationFrame(frame);
+
+// for testing / your own code
+window.bubbles = {
+  list: () => bubbles.map(b => ({ x: Math.round(b.x), y: Math.round(b.y), r: Math.round(b.r) })),
+  burstAt: (x, y) => { if (state !== 'playing') return false; const b = bubbleAt(x, y); if (b) burst(b, true); return !!b; },
+  life: () => ({ x: life.x, y: life.y, r: life.r }),
+  state: () => ({ state, score, best, lives, level: level(), slow: !!slowUntil, count: bubbles.length, kinds: bubbles.reduce((m, b) => (m[b.kind] = (m[b.kind] || 0) + 1, m), {}) }), restart,
+  spawn: (kind, x, y) => { const b = makeBubble(x, y, null, kind); b.age = 2; bubbles.push(b); return b; },
+  click: (x, y) => { if (state !== 'playing') return null; const b = bubbleAt(x, y); if (b) burst(b, true); return b ? b.kind : null; },
+  pause: setPaused,
+  manual: on => { manual = on; }, step: ms => { const n = Math.ceil(ms / 16.7); for (let i = 0; i < n; i++) step(ms / n / 1000); draw(); },
+};
+})();
+</script>
+</body>
+</html>
